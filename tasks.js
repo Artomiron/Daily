@@ -1758,6 +1758,8 @@ function closeTimeDialog(save) {
     setActual(timeDialogTask, timeDialogDate, timeDialogValue);
     saveTasks();
     flashSaved();
+    // Одразу перемальовуємо рядок: «план → факт» з кольором має з'явитись без перезапуску
+    if (timeDialogDate === currentDate) renderTasks();
   }
   timeDialog.hidden = true;
   timeDialogTask = null;
