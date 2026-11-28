@@ -29,8 +29,9 @@ const WEEKDAYS = [
   { d: 5, short: 'Пт' }, { d: 6, short: 'Сб' }, { d: 0, short: 'Нд' },
 ];
 
-// Тривалість (естімейт) задачі в хвилинах — обов'язкова, за замовчуванням 1 година
-const ESTIMATE_DEFAULT = 60;
+// Тривалість (естімейт) задачі в хвилинах — необов'язкова: нова задача створюється без часу,
+// а відкритий барабан стартує з ESTIMATE_DEFAULT
+const ESTIMATE_DEFAULT = 30;
 const ESTIMATE_STEP = 5;
 const ESTIMATE_MAX_HOURS = 12;
 // Більше цього на день — попереджаємо, що плани занадто амбіційні
@@ -1214,7 +1215,7 @@ let sheetDate = null;
 const sheetFlag = document.getElementById('task-sheet-flag');
 const sheetEstimateRow = document.getElementById('task-sheet-estimate-row');
 const sheetEstimatePicker = document.getElementById('task-sheet-estimate');
-let sheetEstimate = ESTIMATE_DEFAULT;
+let sheetEstimate = null;
 const sheetDateInput = document.getElementById('task-sheet-date');
 const sheetRepeatRow = document.getElementById('task-sheet-repeat-row');
 const sheetRepeatList = document.getElementById('task-sheet-repeat');
@@ -1227,7 +1228,7 @@ function openTaskSheet(task) {
   sheetTitleInput.value = task ? task.title : '';
   sheetDate = task ? task.start : currentDate;
   sheetFlag.checked = Boolean(task?.flag);
-  sheetEstimate = task?.estimate || ESTIMATE_DEFAULT;
+  sheetEstimate = task?.estimate || null;
   sheetGoal = task?.goal ? { ...task.goal } : { target: null, unit: GOAL_UNITS[0] };
   setGoalEditorOpen(false);
   renderSheetGoal();
@@ -1283,6 +1284,11 @@ sheetDateInput.addEventListener('click', () => {
 
 function setEstimateOpen(open) {
   sheetEstimatePicker.hidden = !open;
+  // Відкрили барабан у задачі без часу — час задано, стартуємо з типового
+  if (open && !sheetEstimate) {
+    sheetEstimate = ESTIMATE_DEFAULT;
+    renderSheetEstimate();
+  }
   // Позицію барабанів можна виставити лише коли вони видимі
   if (open) estimatePicker.set(sheetEstimate);
   sheetEstimateRow.classList.toggle('open', open);
@@ -1297,8 +1303,18 @@ const estimatePicker = createDurationPicker(sheetEstimatePicker, (minutes) => {
   renderSheetEstimate();
 });
 
+// «Без часу» під барабаном — прибирає тривалість і згортає барабан
+sheetEstimatePicker.insertAdjacentHTML('beforeend', '<button type="button" class="estimate-clear">Без часу</button>');
+sheetEstimatePicker.querySelector('.estimate-clear').addEventListener('click', () => {
+  sheetEstimate = null;
+  renderSheetEstimate();
+  setEstimateOpen(false);
+});
+
 function renderSheetEstimate() {
-  document.getElementById('task-sheet-estimate-label').textContent = formatEstimate(sheetEstimate);
+  const label = document.getElementById('task-sheet-estimate-label');
+  label.textContent = sheetEstimate ? formatEstimate(sheetEstimate) : 'Не вказано';
+  label.classList.toggle('empty', !sheetEstimate);
 }
 
 // ---------- Мета в шторці задачі ----------
@@ -1579,7 +1595,8 @@ function saveTaskSheet() {
   if (sheetTask) {
     sheetTask.title = title;
     sheetTask.flag = sheetFlag.checked;
-    sheetTask.estimate = sheetEstimate;
+    if (sheetEstimate) sheetTask.estimate = sheetEstimate;
+    else delete sheetTask.estimate;
     sheetTask.repeat = sheetRepeat;
     sheetTask.start = sheetDate;
     if (sheetGoal.target) sheetTask.goal = { target: sheetGoal.target, unit: sheetGoal.unit };
@@ -1589,7 +1606,7 @@ function saveTaskSheet() {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       title,
       flag: sheetFlag.checked,
-      estimate: sheetEstimate,
+      ...(sheetEstimate ? { estimate: sheetEstimate } : {}),
       start: sheetDate,
       repeat: sheetRepeat,
       until: null,
@@ -1731,6 +1748,11 @@ function openTimeDialog(task, date) {
     closeTimeDialog(false);
     return;
   }
+  // Задача без тривалості — фактичний час не питаємо
+  if (!task.estimate) {
+    closeTimeDialog(false);
+    return;
+  }
   timeDialogTask = task;
   timeDialogDate = date;
   const planned = task.estimate || ESTIMATE_DEFAULT;
@@ -1804,12 +1826,12 @@ function renderTaskStats(dates) {
     starsEarnedInRange += dayStarsOn(date);
     penaltiesCount += (taskStore.penalties[date] || []).length;
     // План і факт — лише для виконаних задач, де вказали фактичний час
-    const withActual = dayDone.filter((t) => taskStore.actual[date]?.[t.id]);
+    const withActual = dayDone.filter((t) => t.estimate && taskStore.actual[date]?.[t.id]);
     perDay.push({
       date,
       planned: tasks.length,
       done: dayDone.length,
-      planMinutes: withActual.reduce((sum, t) => sum + (t.estimate || ESTIMATE_DEFAULT), 0),
+      planMinutes: withActual.reduce((sum, t) => sum + t.estimate, 0),
       actualMinutes: withActual.reduce((sum, t) => sum + taskStore.actual[date][t.id], 0),
     });
   });
@@ -2053,7 +2075,7 @@ function showDayReport(after) {
 
   const todayTasks = tasksForDate(today);
   document.getElementById('day-report-today').textContent = todayTasks.length
-    ? `Сьогодні ${todayTasks.length} ${pluralTasks(todayTasks.length)} · ~${formatEstimate(plannedMinutes(today))}`
+    ? `Сьогодні ${todayTasks.length} ${pluralTasks(todayTasks.length)}` + (plannedMinutes(today) ? ` · ~${formatEstimate(plannedMinutes(today))}` : '')
     : 'На сьогодні ще нічого не заплановано';
   document.getElementById('day-report-phrase').textContent = copy.texts[Math.floor(Math.random() * copy.texts.length)];
 

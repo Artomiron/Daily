@@ -4242,3 +4242,20 @@ main {
 }
 
 .tasks-count b { color: var(--text); font-weight: 600; }
+
+/* Тривалість не вказана — підказка фіолетовим; «Без часу» під барабаном */
+#task-sheet-estimate-label.empty { color: var(--accent); }
+
+.estimate-clear {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 0;
+  border: none;
+  border-radius: 10px;
+  background: rgba(224, 86, 86, 0.12);
+  color: #f08a8a;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
