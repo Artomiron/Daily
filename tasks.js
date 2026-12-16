@@ -2197,15 +2197,39 @@ function renderHabitCalendar() {
     box.innerHTML = '<p class="card-hint">Додайте задачу з повтором — тут з\'явиться її календар.</p>';
     return;
   }
-  // Найчастіші цього місяця — зверху
+  // Лише задачі, що хоч раз були в плані цього місяця (видалені раніше чи ще не початі — ні);
+  // найчастіші — зверху
   const withStats = habits
     .map((task) => ({ task, stats: habitMonthStats(task, month, today) }))
+    .filter((h) => h.stats.planned > 0)
     .sort((a, b) => b.stats.planned - a.stats.planned || a.task.title.localeCompare(b.task.title));
-  let current = withStats.find((h) => h.task.id === habitView.taskId) || withStats[0];
-  habitView.taskId = current.task.id;
 
   const [y, m] = month.split('-').map(Number);
   const monthName = new Date(y, m - 1, 1).toLocaleDateString('uk-UA', { month: 'long' });
+  const monthNav = `
+    <div class="habit-month">
+      <button type="button" class="habit-nav" data-step="-1" aria-label="Попередній місяць">‹</button>
+      <b>${capitalize(monthName)} ${y}</b>
+      <button type="button" class="habit-nav" data-step="1" aria-label="Наступний місяць">›</button>
+    </div>`;
+  const bindMonthNav = () => box.querySelectorAll('.habit-nav').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = new Date(y, m - 1 + Number(btn.dataset.step), 1);
+      habitView.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      habitMenuOpen = false;
+      saveHabitView();
+      renderHabitCalendar();
+    });
+  });
+
+  // У цьому місяці жодної повторюваної задачі — лишаємо тільки перемикач місяців
+  if (!withStats.length) {
+    box.innerHTML = `${monthNav}<p class="card-hint">У цьому місяці повторюваних задач не було.</p>`;
+    bindMonthNav();
+    return;
+  }
+  // Обрана задача могла не трапитись у цьому місяці — показуємо найчастішу, але вибір не забуваємо
+  const current = withStats.find((h) => h.task.id === habitView.taskId) || withStats[0];
   box.innerHTML = `
     <button type="button" class="habit-select" aria-expanded="${habitMenuOpen}">
       <span class="habit-select-title"></span>
@@ -2213,11 +2237,7 @@ function renderHabitCalendar() {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="habit-menu" ${habitMenuOpen ? '' : 'hidden'}></div>
-    <div class="habit-month">
-      <button type="button" class="habit-nav" data-step="-1" aria-label="Попередній місяць">‹</button>
-      <b>${capitalize(monthName)} ${y}</b>
-      <button type="button" class="habit-nav" data-step="1" aria-label="Наступний місяць">›</button>
-    </div>
+    ${monthNav}
     <div class="habit-weekdays">${WEEKDAYS.map((w) => `<span>${w.short}</span>`).join('')}</div>
     <div class="habit-days"></div>
     <div class="habit-legend">
@@ -2260,14 +2280,7 @@ function renderHabitCalendar() {
     renderHabitCalendar();
   });
 
-  box.querySelectorAll('.habit-nav').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const d = new Date(y, m - 1 + Number(btn.dataset.step), 1);
-      habitView.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      saveHabitView();
-      renderHabitCalendar();
-    });
-  });
+  bindMonthNav();
 
   // Сітка з понеділка; тап по дню — відкриваємо його в «Задачах»
   const days = box.querySelector('.habit-days');
