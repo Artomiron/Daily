@@ -1801,6 +1801,8 @@ attachSheetDrag(timeDialog, () => closeTimeDialog(false));
 // ---------- Статистика задач ----------
 
 function renderTaskStats(dates) {
+  // Календар звички — першим і окремо: він не залежить від періоду й решти підрахунків
+  safeRender('Календар звички', renderHabitCalendar);
   let planned = 0;
   let done = 0;
   let pastPlanned = 0;
@@ -1842,9 +1844,8 @@ function renderTaskStats(dates) {
     .map((t) => `<div class="stat-tile"><div class="stat-value">${t.value}</div><div class="stat-label">${t.label}</div></div>`)
     .join('');
 
-  renderTaskRecords();
-  renderCompletionChart(perDay);
-  renderHabitCalendar();
+  safeRender('Особисті рекорди', renderTaskRecords);
+  safeRender('Виконано за день', () => renderCompletionChart(perDay));
 }
 
 const AVG_WEEKS = 4;

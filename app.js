@@ -668,9 +668,9 @@ function renderStats() {
     .map((t) => `<div class="stat-tile"><div class="stat-value">${t.value}</div><div class="stat-label">${t.label}</div></div>`)
     .join('');
 
-  drawChart(dates);
-  renderFactorStats(periodEntries);
-  renderTaskStats(dates);
+  safeRender('Стан по днях', () => drawChart(dates));
+  safeRender('Що впливає', () => renderFactorStats(periodEntries));
+  safeRender('Статистика задач', () => renderTaskStats(dates));
 }
 
 // Перемикач «Щоденник | Задачі» на вкладці статистики; вибір запам'ятовуємо
