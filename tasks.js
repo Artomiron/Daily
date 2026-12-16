@@ -1825,15 +1825,7 @@ function renderTaskStats(dates) {
     if (tasks.length) daysWithTasks++;
     starsEarnedInRange += dayStarsOn(date);
     penaltiesCount += (taskStore.penalties[date] || []).length;
-    // План і факт — лише для виконаних задач, де вказали фактичний час
-    const withActual = dayDone.filter((t) => t.estimate && taskStore.actual[date]?.[t.id]);
-    perDay.push({
-      date,
-      planned: tasks.length,
-      done: dayDone.length,
-      planMinutes: withActual.reduce((sum, t) => sum + t.estimate, 0),
-      actualMinutes: withActual.reduce((sum, t) => sum + taskStore.actual[date][t.id], 0),
-    });
+    perDay.push({ date, planned: tasks.length, done: dayDone.length });
   });
 
   const rate = pastPlanned ? Math.round((pastDone / pastPlanned) * 100) : null;
@@ -1852,7 +1844,7 @@ function renderTaskStats(dates) {
 
   renderTaskRecords();
   renderCompletionChart(perDay);
-  renderTimeChart(perDay);
+  renderHabitCalendar();
 }
 
 const AVG_WEEKS = 4;
@@ -1986,31 +1978,6 @@ const STAR_MEDALS = ['medal-none', 'medal-bronze', 'medal-silver', 'medal-gold']
 // День до нових правил зірок рахуємо за кількістю справ, як у ранковому звіті
 function chartDayStars(day) {
   return day.date < STAR_RULES_SINCE ? starsForCount(day.done, day.date) : dayStarsOn(day.date);
-}
-
-// Очікуваний і фактичний час виконаних задач по днях — лініями, як «Стан по днях»
-function renderTimeChart(perDay) {
-  const canvas = document.getElementById('time-stats-chart');
-  const summary = document.getElementById('time-stats-summary');
-  const planTotal = perDay.reduce((sum, d) => sum + d.planMinutes, 0);
-  const actualTotal = perDay.reduce((sum, d) => sum + d.actualMinutes, 0);
-  canvas.hidden = !actualTotal;
-  if (!actualTotal) {
-    summary.textContent = 'Вказуйте фактичний час після виконання задач — тут з\'явиться порівняння з планом.';
-    return;
-  }
-  // Спільна шкала для обох ліній: від нуля до найдовшого дня
-  const max = Math.max(...perDay.map((d) => Math.max(d.planMinutes, d.actualMinutes)));
-  const byDate = new Map(perDay.map((d) => [d.date, d]));
-  const styles = getComputedStyle(document.documentElement);
-  const share = (minutes) => (minutes ? minutes / max : null);
-  drawLineChart(canvas, perDay.map((d) => d.date), [
-    { color: styles.getPropertyValue('--accent').trim(), valueAt: (date) => share(byDate.get(date).planMinutes) },
-    { color: styles.getPropertyValue('--accent-warm').trim(), valueAt: (date) => share(byDate.get(date).actualMinutes) },
-  ], 200);
-  const diff = Math.round(((actualTotal - planTotal) / planTotal) * 100);
-  const verdict = diff === 0 ? 'точно за планом' : diff > 0 ? `на ${diff}% довше за план` : `на ${-diff}% швидше за план`;
-  summary.textContent = `Фактично ${formatEstimate(actualTotal)} проти ${formatEstimate(planTotal)} за планом — ${verdict}.`;
 }
 
 // ---------- Ранковий звіт за вчора ----------
@@ -2168,3 +2135,157 @@ document.getElementById('star-tiers-reset').addEventListener('click', () => {
   setTomorrowTiers(DEFAULT_STAR_TIERS);
   renderStarTierSettings();
 });
+
+// ---------- Календар звички ----------
+// Одна повторювана задача на місяць: у які дні виконано, а в які її було заплановано, але пропущено.
+// Вибрані задача й місяць запам'ятовуються між відкриттями статистики.
+
+const STORAGE_HABIT_VIEW = 'daily-habit-view';
+let habitView = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_HABIT_VIEW) || '{}');
+  } catch {
+    return {};
+  }
+})();
+let habitMenuOpen = false;
+
+function saveHabitView() {
+  try {
+    localStorage.setItem(STORAGE_HABIT_VIEW, JSON.stringify(habitView));
+  } catch {}
+}
+
+function monthDates(month) {
+  const [y, m] = month.split('-').map(Number);
+  const count = new Date(y, m, 0).getDate();
+  return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+}
+
+// Стан дня для задачі: не було в плані, ще попереду, виконано чи пропущено
+function habitDayStatus(task, date, today) {
+  if (!taskOccursOn(task, date)) return 'off';
+  if (isTaskDone(task, date)) return 'done';
+  return date >= today ? 'future' : 'miss';
+}
+
+function habitMonthStats(task, month, today) {
+  const stats = { done: 0, miss: 0, planned: 0 };
+  monthDates(month).forEach((date) => {
+    const status = habitDayStatus(task, date, today);
+    if (status !== 'off') stats.planned++;
+    if (status === 'done') stats.done++;
+    if (status === 'miss') stats.miss++;
+  });
+  const counted = stats.done + stats.miss;
+  stats.rate = counted ? Math.round((stats.done / counted) * 100) : null;
+  return stats;
+}
+
+function rateClass(rate) {
+  if (rate == null) return '';
+  return rate >= 75 ? 'good' : rate >= 50 ? 'mid' : 'low';
+}
+
+function renderHabitCalendar() {
+  const box = document.getElementById('habit-calendar');
+  const today = todayISO();
+  if (!habitView.month) habitView.month = today.slice(0, 7);
+  const month = habitView.month;
+  const habits = taskStore.tasks.filter((t) => t.repeat.type !== 'none');
+  if (!habits.length) {
+    box.innerHTML = '<p class="card-hint">Додайте задачу з повтором — тут з\'явиться її календар.</p>';
+    return;
+  }
+  // Найчастіші цього місяця — зверху
+  const withStats = habits
+    .map((task) => ({ task, stats: habitMonthStats(task, month, today) }))
+    .sort((a, b) => b.stats.planned - a.stats.planned || a.task.title.localeCompare(b.task.title));
+  let current = withStats.find((h) => h.task.id === habitView.taskId) || withStats[0];
+  habitView.taskId = current.task.id;
+
+  const [y, m] = month.split('-').map(Number);
+  const monthName = new Date(y, m - 1, 1).toLocaleDateString('uk-UA', { month: 'long' });
+  box.innerHTML = `
+    <button type="button" class="habit-select" aria-expanded="${habitMenuOpen}">
+      <span class="habit-select-title"></span>
+      <span class="habit-select-repeat"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div class="habit-menu" ${habitMenuOpen ? '' : 'hidden'}></div>
+    <div class="habit-month">
+      <button type="button" class="habit-nav" data-step="-1" aria-label="Попередній місяць">‹</button>
+      <b>${capitalize(monthName)} ${y}</b>
+      <button type="button" class="habit-nav" data-step="1" aria-label="Наступний місяць">›</button>
+    </div>
+    <div class="habit-weekdays">${WEEKDAYS.map((w) => `<span>${w.short}</span>`).join('')}</div>
+    <div class="habit-days"></div>
+    <div class="habit-legend">
+      <span><i class="lg-done"></i>Виконано</span>
+      <span><i class="lg-miss"></i>Пропущено</span>
+      <span><i class="lg-future"></i>Ще попереду</span>
+      <span><i class="lg-off"></i>Не було в плані</span>
+    </div>
+    <div class="habit-tiles">
+      <div class="habit-tile good"><b>${current.stats.done}</b><span>Виконано</span></div>
+      <div class="habit-tile low"><b>${current.stats.miss}</b><span>Пропущено</span></div>
+      <div class="habit-tile"><b>${current.stats.rate == null ? '—' : `${current.stats.rate}%`}</b><span>Успішність</span></div>
+    </div>`;
+  box.querySelector('.habit-select-title').textContent = `🔁 ${current.task.title}`;
+  box.querySelector('.habit-select-repeat').textContent = repeatLabel(current.task.repeat);
+
+  // Список повторюваних задач з успішністю за місяць
+  const menu = box.querySelector('.habit-menu');
+  withStats.forEach(({ task, stats }) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'habit-menu-item' + (task.id === current.task.id ? ' selected' : '');
+    item.innerHTML = `
+      <span class="habit-menu-check" aria-hidden="true">${task.id === current.task.id ? '✓' : ''}</span>
+      <span class="habit-menu-name"></span>
+      <span class="habit-menu-repeat"></span>
+      <span class="habit-menu-rate ${rateClass(stats.rate)}">${stats.rate == null ? '—' : `${stats.rate}%`}</span>`;
+    item.querySelector('.habit-menu-name').textContent = task.title;
+    item.querySelector('.habit-menu-repeat').textContent = repeatLabel(task.repeat);
+    item.addEventListener('click', () => {
+      habitView.taskId = task.id;
+      habitMenuOpen = false;
+      saveHabitView();
+      renderHabitCalendar();
+    });
+    menu.appendChild(item);
+  });
+  box.querySelector('.habit-select').addEventListener('click', () => {
+    habitMenuOpen = !habitMenuOpen;
+    renderHabitCalendar();
+  });
+
+  box.querySelectorAll('.habit-nav').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = new Date(y, m - 1 + Number(btn.dataset.step), 1);
+      habitView.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      saveHabitView();
+      renderHabitCalendar();
+    });
+  });
+
+  // Сітка з понеділка; тап по дню — відкриваємо його в «Задачах»
+  const days = box.querySelector('.habit-days');
+  const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  for (let i = 0; i < offset; i++) days.insertAdjacentHTML('beforeend', '<span class="habit-day blank"></span>');
+  monthDates(month).forEach((date) => {
+    const status = habitDayStatus(current.task, date, today);
+    const day = document.createElement('button');
+    day.type = 'button';
+    day.className = `habit-day ${status}` + (date === today ? ' today' : '');
+    day.textContent = Number(date.slice(8));
+    day.setAttribute('aria-label', `${capitalize(formatDate(date, 'short'))}: ${
+      { done: 'виконано', miss: 'пропущено', future: 'заплановано', off: 'не було в плані' }[status]}`);
+    day.addEventListener('click', () => {
+      setDate(date);
+      switchTab('tasks');
+    });
+    days.appendChild(day);
+  });
+  saveHabitView();
+}
